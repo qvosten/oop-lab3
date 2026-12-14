@@ -1,0 +1,10 @@
+build/
+.vs/
+out/
+*.user
+*.exe
+*.obj
+*.pdb
+warehouse.json*
+demo-data/
+__pycache__/

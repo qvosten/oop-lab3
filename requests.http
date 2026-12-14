@@ -1,0 +1,44 @@
+# Запустите Lab3.exe 8080. Для пустого склада первые ID равны 1.
+# На заполненном складе подставьте ID из ответов POST.
+@url = http://127.0.0.1:8080
+@product = 1
+@order = 1
+
+### 1. Создать товар
+POST {{url}}/products
+Content-Type: application/json
+
+{"name":"Чай","price":2500,"stock":3}
+
+### 2. Создать заказ
+POST {{url}}/orders
+Content-Type: application/json
+
+{}
+
+### 3. Добавить две единицы товара
+POST {{url}}/orders/{{order}}/items
+Content-Type: application/json
+
+{"productId":{{product}},"quantity":2}
+
+### 4. Получить 5000 рублей
+GET {{url}}/orders/{{order}}/total
+
+### 5. Подтвердить заказ
+POST {{url}}/orders/{{order}}/confirm
+Content-Type: application/json
+
+{}
+
+### 6. Повторить подтверждение. Ожидается HTTP 409
+POST {{url}}/orders/{{order}}/confirm
+Content-Type: application/json
+
+{}
+
+### 7. Перезапустить сервер в той же папке. Статус confirmed, сумма 5000
+GET {{url}}/orders/{{order}}
+
+### 8. Убедиться, что осталась одна штука
+GET {{url}}/products/{{product}}
