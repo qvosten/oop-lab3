@@ -41,6 +41,7 @@ struct Item {
 struct Order {
     int id;
     std::vector<Item> items;
+    std::string discount = "none";
     bool confirmed = false;
     long long total = 0;
 };
@@ -58,6 +59,45 @@ struct Missing : std::runtime_error { using runtime_error::runtime_error; };
 struct Conflict : std::runtime_error { using runtime_error::runtime_error; };
 
 
+class Discount {
+public:
+    virtual int percent(long long sum, long long quantity) const = 0;
+    virtual ~Discount() = default;
+};
+
+class NoDiscount : public Discount {
+public:
+    int percent(long long, long long) const override {
+        return 0;
+    }
+};
+
+class AmountDiscount : public Discount {
+public:
+    int percent(long long sum, long long) const override {
+        return sum >= 5000 ? 10 : 0;
+    }
+};
+
+class QuantityDiscount : public Discount {
+public:
+    int percent(long long, long long quantity) const override {
+        return quantity >= 20 ? 15 : 0;
+    }
+};
+
+const Discount& discountFor(const std::string& name) {
+    static const NoDiscount none;
+    static const AmountDiscount amount;
+    static const QuantityDiscount quantity;
+
+    if (name == "none") return none;
+    if (name == "amount") return amount;
+    if (name == "quantity") return quantity;
+    throw Invalid("Unknown discount. Use none, amount or quantity");
+}
+
+
 class Warehouse {
     Data data;
     Order& draft(int id);
@@ -73,7 +113,8 @@ public:
     void deleteProduct(int id);
 
     const Order& order(int id) const;
-    Order addOrder();
+    Order addOrder(const std::string& discount = "none");
+    Order changeDiscount(int orderId, const std::string& discount);
     void deleteOrder(int id);
     Item addItem(int orderId, int productId, int quantity);
     Item editItem(int orderId, int itemId, int quantity);
@@ -136,9 +177,17 @@ Order& Warehouse::draft(int id) {
     return o;
 }
 
-Order Warehouse::addOrder() {
-    Order o{data.nextOrder++, {}};
+Order Warehouse::addOrder(const std::string& discount) {
+    discountFor(discount);
+    Order o{data.nextOrder++, {}, discount};
     data.orders.push_back(o);
+    return o;
+}
+
+Order Warehouse::changeDiscount(int orderId, const std::string& discount) {
+    Order& o = draft(orderId);
+    discountFor(discount);
+    o.discount = discount;
     return o;
 }
 
@@ -179,13 +228,18 @@ long long Warehouse::total(int orderId) const {
     if (o.confirmed) return o.total;
 
     long long sum = 0;
+    long long quantity = 0;
     for (const Item& item : o.items) {
         long long cost = 1LL * product(item.productId).price * item.quantity;
         if (cost > std::numeric_limits<long long>::max() - sum)
             throw Invalid("Order total is too large");
         sum += cost;
+        quantity += item.quantity;
     }
-    return sum;
+
+    const Discount& strategy = discountFor(o.discount);
+    int toPay = 100 - strategy.percent(sum, quantity);
+    return (sum / 100) * toPay + (sum % 100) * toPay / 100;
 }
 
 Order Warehouse::confirm(int orderId) {
@@ -238,6 +292,7 @@ json::array toArray(const auto& list) {
 
 json::object toJson(const Order& o) {
     return {{"id", o.id}, {"status", o.confirmed ? "confirmed" : "draft"},
+            {"discount", o.discount},
             {"total", o.confirmed ? json::value(o.total) : json::value(nullptr)},
             {"items", toArray(o.items)}};
 }
@@ -277,6 +332,9 @@ Data JsonFile::load() const {
     for (const auto& entry : root.at("orders").as_array()) {
         Order o;
         o.id = entry.at("id").to_number<int>();
+        if (entry.as_object().contains("discount"))
+            o.discount = std::string(entry.at("discount").as_string());
+        discountFor(o.discount);
         o.confirmed = entry.at("status").as_string() == "confirmed";
         if (o.confirmed) o.total = entry.at("total").to_number<long long>();
         for (const auto& i : entry.at("items").as_array()) {
@@ -369,14 +427,20 @@ static Response orders(Warehouse& w, Method method, const Path& path, const json
     if (n == 1) {
         if (method == Method::get) return reply(Status::ok, toArray(w.state().orders));
         if (method == Method::post) {
-            if (!body.empty()) throw Invalid("Expected an empty object");
-            return reply(Status::created, toJson(w.addOrder()));
+            if (body.size() > 1) throw Invalid("Expected only discount");
+            auto discount = body.empty() ? "none" : text(body, "discount");
+            return reply(Status::created, toJson(w.addOrder(discount)));
         }
     } else if (n == 2) {
         if (method == Method::get) return reply(Status::ok, toJson(w.order(id)));
         if (method == Method::delete_) {
             w.deleteOrder(id);
             return reply(Status::ok, {{"deleted", true}});
+        }
+    } else if (n == 3 && path[2] == "discount") {
+        if (method == Method::put) {
+            if (body.size() != 1) throw Invalid("Expected discount");
+            return reply(Status::ok, toJson(w.changeDiscount(id, text(body, "discount"))));
         }
     } else if (n == 3 && path[2] == "total") {
         if (method == Method::get) return reply(Status::ok, {{"total", w.total(id)}});

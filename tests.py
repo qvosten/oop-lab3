@@ -79,8 +79,8 @@ class WarehouseTests(unittest.TestCase):
         data = {"name": name, "price": price, "stock": stock}
         return self.request("POST", "/products", data, 201)["id"]
 
-    def order(self):
-        self.request("POST", "/orders", {}, 201)
+    def order(self, discount="none"):
+        self.request("POST", "/orders", {"discount": discount}, 201)
 
     def add(self, product_id, quantity):
         data = {"productId": product_id, "quantity": quantity}
@@ -128,6 +128,7 @@ class WarehouseTests(unittest.TestCase):
         self.request("POST", "/orders/1/confirm", expected=409)
         self.request("PUT", "/orders/1/items/1", {"quantity": 4}, 409)
         self.request("DELETE", "/orders/1/items/1", expected=409)
+        self.request("PUT", "/orders/1/discount", {"discount": "amount"}, 409)
         self.request("DELETE", "/orders/1", expected=409)
         self.request("DELETE", "/products/1", expected=409)
         self.check("Повторного списания нет", 2, self.request("GET", "/products/1")["stock"])
@@ -146,8 +147,36 @@ class WarehouseTests(unittest.TestCase):
         self.check("Статус после отказа", "draft", order["status"])
         self.check("Сумма ещё не зафиксирована", None, order["total"])
 
-    def test_05_validation(self):
-        """5. Некорректные данные, неизвестный товар и пустой заказ"""
+    def test_05_amount(self):
+        """5. Скидка 10% от 5000 рублей и округление вниз"""
+        tea = self.product("Чай", 4999, 1)
+        self.order("amount")
+        self.add(tea, 1)
+        self.check("4999 руб. Ниже порога", 4999, self.total())
+        self.request("PUT", "/products/1", {"name": "Чай", "price": 5000, "stock": 1})
+        self.check("5000 руб. Ровно порог", 4500, self.total())
+        self.request("PUT", "/products/1", {"name": "Чай", "price": 5001, "stock": 1})
+        order = self.request("POST", "/orders/1/confirm")
+        self.check("5001 руб. После скидки 4500,90", 4500, order["total"])
+
+    def test_06_quantity(self):
+        """6. Скидка 15% от 20 единиц и выбор только одной политики"""
+        tea = self.product("Чай", 300, 30)
+        milk = self.product("Молоко", 101, 2)
+        self.order("quantity")
+        self.add(tea, 19)
+        self.check("19 пачек по 300 руб.", 5700, self.total())
+        self.add(milk, 1)
+        self.check("С молоком стало 20 единиц. Скидка 15%", 4930, self.total())
+        self.request("PUT", "/orders/1/discount", {"discount": "none"})
+        self.check("Тот же заказ без скидки", 5801, self.total())
+        self.request("PUT", "/orders/1/discount", {"discount": "amount"})
+        self.check("Выбрали только 10% за сумму", 5220, self.total())
+        self.request("PUT", "/orders/1/discount", {"discount": "other"}, 400)
+        self.check("После отказа скидка прежняя", "amount", self.request("GET", "/orders/1")["discount"])
+
+    def test_07_validation(self):
+        """7. Некорректные данные, неизвестный товар и пустой заказ"""
         self.request("POST", "/products", {"name": "Чай", "price": -1, "stock": 2}, 400)
         self.request("POST", "/products", {"name": "Чай", "price": 10, "stock": -1}, 400)
         tea = self.product("Чай", 10, 2)
@@ -157,22 +186,23 @@ class WarehouseTests(unittest.TestCase):
         self.request("POST", "/orders/1/confirm", expected=409)
         self.request("PATCH", "/products/1", expected=405)
 
-    def test_06_restart(self):
-        """6. После перезапуска сохраняются заказ, остаток и номера"""
+    def test_08_restart(self):
+        """8. После перезапуска сохраняются заказ, скидка, остаток и номера"""
         tea = self.product("Чай", 2500, 3)
-        self.order()
+        self.order("amount")
         self.add(tea, 2)
         self.request("POST", "/orders/1/confirm")
         self.stop_server()
         self.start_server()  # Та же папка и тот же warehouse.json.
         order = self.request("GET", "/orders/1")
         self.check("Статус после перезапуска", "confirmed", order["status"])
-        self.check("Итог 5000 руб.", 5000, order["total"])
+        self.check("Скидка за сумму", "amount", order["discount"])
+        self.check("Итог 5000 руб. со скидкой 10%", 4500, order["total"])
         self.check("Остаток чая", 1, self.request("GET", "/products/1")["stock"])
         self.check("Номер следующего товара", 2, self.product("Кофе", 200, 1))
 
-    def test_07_save_error(self):
-        """7. Ошибка записи не меняет ни склад в памяти, ни файл"""
+    def test_09_save_error(self):
+        """9. Ошибка записи не меняет ни склад в памяти, ни файл"""
         self.product("Чай", 100, 5)
         file = self.folder / "warehouse.json"
         before = file.read_bytes()
@@ -181,6 +211,25 @@ class WarehouseTests(unittest.TestCase):
         self.request("DELETE", "/products/1", expected=500)
         self.check("Товар остался на складе", "Чай", self.request("GET", "/products/1")["name"])
         self.check("Содержимое файла не изменилось", True, file.read_bytes() == before)
+
+
+    def test_10_legacy(self):
+        """10. Заказ первого этапа без поля discount"""
+        tea = self.product("Чай", 3000, 3)
+        self.order()
+        self.add(tea, 2)
+        self.stop_server()
+
+        # В первой версии у заказа ещё не было поля discount.
+        file = self.folder / "warehouse.json"
+        data = json.loads(file.read_text(encoding="utf-8"))
+        del data["orders"][0]["discount"]
+        file.write_text(json.dumps(data), encoding="utf-8")
+
+        self.start_server()
+        order = self.request("GET", "/orders/1")
+        self.check("В старом файле скидки нет", "none", order["discount"])
+        self.check("Две пачки по 3000 руб. без скидки", 6000, self.total())
 
 
 if __name__ == "__main__":

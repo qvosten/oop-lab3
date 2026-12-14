@@ -64,9 +64,11 @@ try {
     $initial = Invoke-WarehouseApi GET /orders/1/total $null 200
     if ($initial.total -ne 5000) { throw 'Ошибка расчёта' }
 
-    Write-Host '2. Подтверждаем заказ и пробуем подтвердить снова.' -ForegroundColor Yellow
+    Write-Host '2. Включаем скидку 10%, подтверждаем заказ и пробуем подтвердить снова.' -ForegroundColor Yellow
+    $null = Invoke-WarehouseApi PUT /orders/1/discount '{"discount":"amount"}' 200
+    $price = Invoke-WarehouseApi GET /orders/1/total $null 200
     $saved = Invoke-WarehouseApi POST /orders/1/confirm '{}' 200
-    if ($saved.total -ne 5000) { throw 'Ошибка суммы' }
+    if ($price.total -ne 4500 -or $saved.total -ne 4500) { throw 'Ошибка скидки' }
     $null = Invoke-WarehouseApi POST /orders/1/confirm '{}' 409
 
     Write-Host '3. Останавливаем сервер и запускаем заново с тем же файлом.' -ForegroundColor Yellow
@@ -74,10 +76,10 @@ try {
     Start-WarehouseServer
     $order = Invoke-WarehouseApi GET /orders/1 $null 200
     $product = Invoke-WarehouseApi GET /products/1 $null 200
-    if ($order.status -ne 'confirmed' -or $order.total -ne 5000 -or $product.stock -ne 1) {
+    if ($order.status -ne 'confirmed' -or $order.discount -ne 'amount' -or $order.total -ne 4500 -or $product.stock -ne 1) {
         throw 'Состояние не восстановилось'
     }
-    Write-Host 'Проверка пройдена. Заказ подтверждён, сумма 5000 рублей, остаток 1 шт.' -ForegroundColor Green
+    Write-Host 'Проверка пройдена. Заказ подтверждён, сумма 4500 рублей, остаток 1 шт.' -ForegroundColor Green
     Write-Host "Данные демонстрации сохранены в $folder\warehouse.json"
 } finally {
     Stop-WarehouseServer

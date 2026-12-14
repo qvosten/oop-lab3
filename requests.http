@@ -10,7 +10,7 @@ Content-Type: application/json
 
 {"name":"Чай","price":2500,"stock":3}
 
-### 2. Создать заказ
+### 2. Создать заказ без скидки
 POST {{url}}/orders
 Content-Type: application/json
 
@@ -25,20 +25,29 @@ Content-Type: application/json
 ### 4. Получить 5000 рублей
 GET {{url}}/orders/{{order}}/total
 
-### 5. Подтвердить заказ
+### 5. Выбрать скидку за сумму
+PUT {{url}}/orders/{{order}}/discount
+Content-Type: application/json
+
+{"discount":"amount"}
+
+### 6. Получить 4500 рублей
+GET {{url}}/orders/{{order}}/total
+
+### 7. Подтвердить заказ
 POST {{url}}/orders/{{order}}/confirm
 Content-Type: application/json
 
 {}
 
-### 6. Повторить подтверждение. Ожидается HTTP 409
+### 8. Повторить подтверждение. Ожидается HTTP 409
 POST {{url}}/orders/{{order}}/confirm
 Content-Type: application/json
 
 {}
 
-### 7. Перезапустить сервер в той же папке. Статус confirmed, сумма 5000
+### 9. Перезапустить сервер в той же папке. Статус confirmed, сумма 4500
 GET {{url}}/orders/{{order}}
 
-### 8. Убедиться, что осталась одна штука
+### 10. Убедиться, что осталась одна штука
 GET {{url}}/products/{{product}}
